@@ -1,0 +1,71 @@
+name: ${COMPOSE_PROJECT_NAME:-app}
+
+services:
+  db:
+    image: postgres:${POSTGRES_TAG:-16}
+    environment:
+      POSTGRES_DB: ${DB_NAME:-appdb}
+      POSTGRES_USER: ${DB_USER:-appuser}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-apppass}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-appuser} -d ${DB_NAME:-appdb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    networks: [app_net]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      # Provide DATABASE_URL directly or let .env fill it
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://appuser:apppass@db:5432/appdb}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      PORT: ${BACKEND_PORT_INTERNAL:-8000}
+    ports:
+      - "${BACKEND_PORT:-8000}:${BACKEND_PORT_INTERNAL:-8000}"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    networks: [app_net]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+      PORT: ${FRONTEND_PORT_INTERNAL:-3000}
+    ports:
+      - "${FRONTEND_PORT:-3000}:${FRONTEND_PORT_INTERNAL:-3000}"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [app_net]
+
+volumes:
+  db_data:
+
+networks:
+  app_net:
+    driver: bridge
